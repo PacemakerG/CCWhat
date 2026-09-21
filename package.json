@@ -1,5 +1,9 @@
 {
-  "devDependencies": {
-    "jsdom": "^29.1.1"
+  "name": "ccwhat-development",
+  "private": true,
+  "scripts": {
+    "test:viewer": "pnpm --dir viewer/frontend test",
+    "build:viewer": "pnpm --dir viewer/frontend build",
+    "typecheck:viewer": "pnpm --dir viewer/frontend typecheck"
   }
 }

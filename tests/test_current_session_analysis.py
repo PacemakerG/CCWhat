@@ -87,7 +87,7 @@ class AnalysisCoreTests(unittest.TestCase):
 
                 self.assertEqual(report, "report")
                 self.assertEqual(runner.call_args.args[0][1:], expected_cmd[1:])
-                self.assertTrue(runner.call_args.args[0][0].endswith(expected_cmd[0]))
+                self.assertTrue(Path(runner.call_args.args[0][0]).stem == expected_cmd[0])
                 self.assertEqual(runner.call_args.kwargs["input"], "prompt")
 
     def test_run_mc_analysis_rejects_unsupported_agent_protocol(self) -> None:
@@ -549,7 +549,7 @@ class AnalyzeApiTests(unittest.TestCase):
         self.assertTrue(payload["llmStatus"]["available"])
         self.assertFalse(payload["truncated"])
         self.assertEqual(run.call_args.args[0][1:], ["exec", "--json", "--ephemeral", "--ignore-user-config", "-"])
-        self.assertTrue(run.call_args.args[0][0].endswith("codex"))
+        self.assertTrue(Path(run.call_args.args[0][0]).stem == "codex")
         self.assertIn("hello codex", run.call_args.kwargs["input"])
         self.assertIn("/tmp/codex-project", run.call_args.kwargs["input"])
         self.assertEqual(run.call_args.kwargs["timeout"], 45)
@@ -1660,58 +1660,6 @@ class AnalyzeApiTests(unittest.TestCase):
         self.assertEqual(len(normalized.agents), 1)
         self.assertEqual(len(normalized.events), 0)
 
-class AnalyzeFrontendTests(unittest.TestCase):
-    def test_frontend_uses_current_session_only(self) -> None:
-        html = (Path(__file__).resolve().parents[1] / "viewer" / "claude-log.html").read_text(encoding="utf-8")
-
-        self.assertIn('id="analyzeBtn"', html)
-        self.assertIn("分析当前 Session", html)
-        self.assertIn("analyzeCurrentSession()", html)
-        self.assertIn("fetch(`${apiBase()}/api/analyze`", html)
-        self.assertIn("body: JSON.stringify({sessionId, mode, customPrompt})", html)
-        self.assertNotIn("turnKeys:", html)
-
-    def test_frontend_caches_reports_and_supports_reanalysis(self) -> None:
-        html = (Path(__file__).resolve().parents[1] / "viewer" / "claude-log.html").read_text(encoding="utf-8")
-
-        self.assertIn("const analysisReports = {}", html)
-        self.assertIn("analysisReports[cacheKey] = cached", html)
-        self.assertIn("analysisReports[preserveKey] = previous", html)
-        self.assertIn("function showCachedAnalysisReport(key)", html)
-        self.assertIn("function analyzeCurrentSession()", html)
-        self.assertIn("openModeModal()", html)
-        self.assertIn("modeOverlay", html)
-        self.assertIn("modeConfirmBtn", html)
-        self.assertIn("查看上一次报告", html)
-        self.assertIn("打开报告", html)
-        self.assertIn("导出报告", html)
-        self.assertIn("重新分析失败", html)
-        self.assertIn("analysisCacheKey", html)
-        self.assertIn("selectedMode", html)
-
-    def test_frontend_renders_analysis_markdown_richly(self) -> None:
-        html = (Path(__file__).resolve().parents[1] / "viewer" / "claude-log.html").read_text(encoding="utf-8")
-
-        self.assertIn("function renderMarkdownInline", html)
-        self.assertIn("function splitMarkdownTableRow", html)
-        self.assertIn("function isMarkdownTableSeparator", html)
-        self.assertIn('class="md-table-wrap"', html)
-        self.assertIn('data-lang="${escRaw(langLabel)}"', html)
-        self.assertIn('class="code-block"', html)
-        self.assertIn(".md-view table", html)
-        self.assertIn(".md-view th", html)
-        self.assertIn(".md-view blockquote", html)
-        # cdn.jsdelivr mermaid removed in workbench redesign (no external CDN per design spec)
-        self.assertIn('class="md-mermaid-wrap"', html)
-        self.assertIn('class="md-mermaid"', html)
-        self.assertIn("function renderMermaidBlocks", html)
-        self.assertIn("function fallbackMermaidBlock", html)
-        self.assertIn("window.mermaid.run", html)
-        self.assertIn("renderMermaidBlocks(body)", html)
-        self.assertIn("library unavailable", html)
-        self.assertIn("render failed", html)
-        self.assertIn(".replace(/</g,'&lt;')", html)
-        self.assertIn(".replace(/>/g,'&gt;')", html)
 
 
 class AnalyzerAdapterTests(unittest.TestCase):

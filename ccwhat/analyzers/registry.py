@@ -3,7 +3,7 @@ from __future__ import annotations
 from ccwhat.analyzers.base import AnalyzerSpec
 from ccwhat.analyzers import codex as codex_parsers
 from ccwhat.analyzers import opencode as opencode_parsers
-from ccwhat.adapters.registry import normalize_agent_name
+from ccwhat.adapters.registry import agent_aliases, normalize_agent_name
 
 
 _REGISTRY: dict[str, AnalyzerSpec] = {}
@@ -14,12 +14,7 @@ def _register(spec: AnalyzerSpec) -> None:
 
 
 def _aliases(name: str) -> list[str]:
-    mapping = {
-        "claude": ["claude", "claude-code", "claude_code", "claude-code-cli"],
-        "opencode": ["opencode", "open-code", "open_code", "open-code-cli"],
-        "codex": ["codex", "codex-cli"],
-    }
-    return mapping.get(name, [name])
+    return agent_aliases(name)
 
 
 def _normalize(name: str) -> str:

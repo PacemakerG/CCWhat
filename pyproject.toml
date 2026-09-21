@@ -30,7 +30,8 @@ ccwhat = "ccwhat.cli:cli"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["ccwhat*", "viewer*"]
+exclude = ["viewer.frontend*", "viewer.graph-diagnosis*"]
 
 [tool.setuptools.package-data]
 ccwhat = ["assets/*.md", "assets/*.json", "assets/session-report/*.md", "assets/session-report/*.html", "assets/session-report/vendor/*"]
-viewer = ["*.html", "static/graph-diagnosis/*"]
+viewer = ["static/workbench/*", "static/workbench/assets/*"]

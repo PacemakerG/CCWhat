@@ -15,9 +15,8 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.concurrency import run_in_threadpool
 
 from ccwhat.adapters.base import AdapterNotImplementedError, AgentAdapter, SessionRenameError
 from ccwhat.adapters.claude import ClaudeAdapter
@@ -641,6 +640,19 @@ def _search_session_metadata(candidate: dict[str, Any], query: str) -> list[dict
     }]
 
 
+def _navigation_event_id(event: Any) -> str:
+    raw = event.raw if isinstance(event.raw, dict) else {}
+    content = raw.get("message", {}).get("content", raw.get("content"))
+    prefix = "main" if event.agent_id == "main" else f"agent-{event.agent_id}"
+    if raw.get("_fileLine") and isinstance(content, list):
+        for index, block in enumerate(content):
+            if not isinstance(block, dict):
+                continue
+            if event.tool_call_id and event.tool_call_id == (block.get("id") or block.get("tool_use_id")):
+                return f"{prefix}:{raw['_fileLine']}#content:{index}"
+    return str(raw.get("uuid") or event.event_id)
+
+
 def _search_session_content(
     session_data: dict[str, Any],
     project_dir: str,
@@ -653,6 +665,7 @@ def _search_session_content(
     info = session_info or {}
     display_name = str(session_data.get("displayName") or info.get("displayName") or "")
     title = str(session_data.get("title") or info.get("title") or "")
+    navigation_ids = {event.event_id: _navigation_event_id(event) for event in report_session.events}
     event_to_turn: dict[str, str] = {}
     for turn in report_session.turns:
         for event_id in turn.event_ids:
@@ -675,6 +688,7 @@ def _search_session_content(
             "displayName": display_name,
             "title": title,
             "eventId": event.event_id,
+            "navigationEventId": navigation_ids[event.event_id],
             "turnId": event_to_turn.get(event.event_id),
             "timestamp": event.timestamp or "",
             "matchedFields": matched,
@@ -696,6 +710,7 @@ def _search_session_content(
             "title": title,
             "turnId": turn.turn_id,
             "eventId": (turn.event_ids or [None])[0],
+            "navigationEventId": navigation_ids.get((turn.event_ids or [None])[0], ""),
             "timestamp": turn.started_at or turn.ended_at or "",
             "matchedFields": matched,
             "snippet": _short_snippet(" ".join(_plain_text(fields[name]) for name in matched), query),
@@ -930,6 +945,9 @@ class ViewerBackend:
             }
             for turn in report_session.turns
         ]
+        from ccwhat.task_segments.events import normalize_session_events
+
+        session["taskEventIds"] = [event.event_id for event in normalize_session_events(session)]
         return 200, session
 
     def get_logs_response(self, session_id: str | None) -> tuple[int, dict[str, Any]]:
@@ -1119,6 +1137,67 @@ class ViewerBackend:
         }
 
     def analyze_response(self, path: str, payload: dict[str, Any], total_started: float) -> tuple[int, dict[str, Any]]:
+        """Compatibility entry point for callers of the previous dispatcher."""
+        if path == "/api/task-segments":
+            return self.segment_tasks_response(payload)
+        return self.analyze_report_response(payload, total_started)
+
+    def segment_tasks_response(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        session_id = str(payload.get("sessionId", "")).strip()
+        if not re.fullmatch(r"[0-9a-zA-Z_-]{20,64}", session_id):
+            return 400, {"ok": False, "error": "invalid session id"}
+        session = self._session_data(session_id)
+        if session is None:
+            return 404, {"ok": False, "error": "session not found"}
+        from ccwhat.task_segments import segment_session
+
+        started = time.monotonic()
+        try:
+            result = segment_session(session)
+        except Exception as exc:
+            return 500, {"ok": False, "error": f"task segmentation failed: {exc}"}
+        elapsed_ms = int((time.monotonic() - started) * 1000)
+        tasks_json = []
+        for idx, task in enumerate(result.tasks, 1):
+            tasks_json.append({
+                "taskId": task.task_id,
+                "title": f"任务 {idx}",
+                "taskType": task.task_type,
+                "status": task.status,
+                "startEventId": task.start_event_id,
+                "endEventId": task.end_event_id,
+                "isAmbiguous": task.is_ambiguous,
+                "finalClaim": task.final_claim,
+                "boundaryReasons": task.boundary_reasons,
+                "evidence": {
+                    "filesRead": task.evidence.files_read,
+                    "filesChanged": task.evidence.files_changed,
+                    "commands": task.evidence.commands,
+                    "testCommands": task.evidence.test_commands,
+                    "errors": task.evidence.errors,
+                    "skills": task.evidence.skills,
+                    "subagentIds": task.evidence.subagent_ids,
+                    "finalClaims": task.evidence.final_claims,
+                    "todosUser": task.evidence.todos_user,
+                },
+                "fileWeights": task.file_weights,
+            })
+        return 200, {
+            "ok": True,
+            "sessionId": result.session_id,
+            "summary": result.summary,
+            "tasks": tasks_json,
+            "isAmbiguous": result.is_ambiguous,
+            "elapsedMs": elapsed_ms,
+            "debugBoundaries": [
+                {"eventId": boundary.event_id, "score": boundary.score,
+                 "shouldSplit": boundary.should_split, "reasons": boundary.reasons}
+                for boundary in result.debug_boundaries
+            ],
+        }
+
+
+    def analyze_report_response(self, payload: dict[str, Any], total_started: float) -> tuple[int, dict[str, Any]]:
         session_id = str(payload.get("sessionId", "")).strip()
         if not re.fullmatch(r"[0-9a-zA-Z_-]{20,64}", session_id):
             return 400, {"ok": False, "error": "invalid session id"}
@@ -1128,54 +1207,6 @@ class ViewerBackend:
         session = self._session_data(session_id)
         if session is None:
             return 404, {"ok": False, "error": "session not found"}
-
-        if path == "/api/task-segments":
-            from ccwhat.task_segments import segment_session
-
-            started = time.monotonic()
-            try:
-                result = segment_session(session)
-            except Exception as exc:
-                return 500, {"ok": False, "error": f"task segmentation failed: {exc}"}
-            elapsed_ms = int((time.monotonic() - started) * 1000)
-            tasks_json = []
-            for idx, task in enumerate(result.tasks, 1):
-                tasks_json.append({
-                    "taskId": task.task_id,
-                    "title": f"任务 {idx}",
-                    "taskType": task.task_type,
-                    "status": task.status,
-                    "startEventId": task.start_event_id,
-                    "endEventId": task.end_event_id,
-                    "isAmbiguous": task.is_ambiguous,
-                    "finalClaim": task.final_claim,
-                    "boundaryReasons": task.boundary_reasons,
-                    "evidence": {
-                        "filesRead": task.evidence.files_read,
-                        "filesChanged": task.evidence.files_changed,
-                        "commands": task.evidence.commands,
-                        "testCommands": task.evidence.test_commands,
-                        "errors": task.evidence.errors,
-                        "skills": task.evidence.skills,
-                        "subagentIds": task.evidence.subagent_ids,
-                        "finalClaims": task.evidence.final_claims,
-                        "todosUser": task.evidence.todos_user,
-                    },
-                    "fileWeights": task.file_weights,
-                })
-            return 200, {
-                "ok": True,
-                "sessionId": result.session_id,
-                "summary": result.summary,
-                "tasks": tasks_json,
-                "isAmbiguous": result.is_ambiguous,
-                "elapsedMs": elapsed_ms,
-                "debugBoundaries": [
-                    {"eventId": boundary.event_id, "score": boundary.score,
-                     "shouldSplit": boundary.should_split, "reasons": boundary.reasons}
-                    for boundary in result.debug_boundaries
-                ],
-            }
 
         if mode not in ("yuanxi", "generic"):
             return 400, {"ok": False, "error": "mode is required (yuanxi or generic)", "code": "invalid_mode"}
@@ -1335,9 +1366,9 @@ def create_app(
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     app.state.viewer_backend = backend
     app.mount(
-        "/static/graph-diagnosis",
-        StaticFiles(directory=backend.viewer_dir / "static" / "graph-diagnosis"),
-        name="graph-diagnosis",
+        "/static/workbench",
+        StaticFiles(directory=backend.viewer_dir / "static" / "workbench"),
+        name="workbench",
     )
     app.add_middleware(
         CORSMiddleware,
@@ -1359,247 +1390,16 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     @app.get("/index.html", include_in_schema=False)
-    async def index() -> FileResponse:
-        return FileResponse(backend.viewer_dir / "index.html", media_type="text/html")
-
     @app.get("/claude-log.html", include_in_schema=False)
-    async def claude_log() -> FileResponse:
-        return FileResponse(backend.viewer_dir / "claude-log.html", media_type="text/html")
-
     @app.get("/req-resp.html", include_in_schema=False)
-    async def req_resp_html() -> FileResponse:
-        return FileResponse(backend.viewer_dir / "req-resp.html", media_type="text/html")
-
     @app.get("/session-gantt.html", include_in_schema=False)
-    async def session_gantt_html() -> FileResponse:
-        return FileResponse(backend.viewer_dir / "session-gantt.html", media_type="text/html")
+    async def index() -> FileResponse:
+        return FileResponse(backend.viewer_dir / "static" / "workbench" / "index.html", media_type="text/html")
 
-    @app.get("/api/session-gantt/{session_id}", include_in_schema=False)
-    async def session_gantt(session_id: str) -> JSONResponse:
-        data = await run_in_threadpool(get_session_gantt, session_id, backend.projects_dir, backend.adapter)
-        if data is None:
-            return _json({"error": "session not found"}, 404)
-        return _json(data)
+    from viewer.routes import reports, replay, sessions, tasks
 
-    @app.get("/api/session-entry/{session_id}/{node_id:path}", include_in_schema=False)
-    async def session_entry(session_id: str, node_id: str) -> JSONResponse:
-        data = await run_in_threadpool(get_session_entry_detail, session_id, node_id, backend.projects_dir)
-        if data is None:
-            return _json({"error": "entry not found"}, 404)
-        return _json(data)
-
-    @app.get("/api/replay/status", include_in_schema=False)
-    async def replay_status(request: Request) -> JSONResponse:
-        status, data = backend.replay_status_response(request.query_params.get("recordKey"))
-        return _json(data, status)
-
-    @app.get("/api/viewer/status", include_in_schema=False)
-    async def viewer_status() -> JSONResponse:
-        return _json({"ok": True, "agent": backend._agent_name() or "claude", "projectsDir": str(backend.projects_dir)})
-
-    @app.get("/api/recording/status", include_in_schema=False)
-    async def recording_status() -> JSONResponse:
-        return _json(get_recording_status(backend.logs_dir, backend.config_path))
-
-    @app.get("/api/search", include_in_schema=False)
-    async def search(request: Request) -> JSONResponse:
-        status, data = await run_in_threadpool(backend.search_response, request.query_params)
-        return _json(data, status)
-
-    @app.get("/api/projects", include_in_schema=False)
-    async def projects() -> JSONResponse:
-        status, data = await run_in_threadpool(backend.get_projects_response)
-        return _json(data, status)
-
-    @app.get("/api/session/{session_id}", include_in_schema=False)
-    async def session(session_id: str) -> JSONResponse:
-        status, data = await run_in_threadpool(backend.get_session_response, session_id)
-        return _json(data, status)
-
-    @app.get("/api/logs", include_in_schema=False)
-    async def logs(request: Request) -> JSONResponse:
-        status, data = await run_in_threadpool(backend.get_logs_response, request.query_params.get("session"))
-        return _json(data, status)
-
-    @app.get("/api/message-http/{session_id}/{message_id:path}", include_in_schema=False)
-    async def message_http(session_id: str, message_id: str) -> JSONResponse:
-        if not re.fullmatch(r"[0-9a-f-]{36}", session_id):
-            return _json({"error": "invalid session id"}, 400)
-        data = await run_in_threadpool(get_message_http, session_id, message_id, backend.projects_dir, backend.logs_dir)
-        if data is None:
-            return _json({"error": "message not found"}, 404)
-        return _json({"records": data})
-
-    @app.get("/api/message-source/{session_id}/{message_id:path}", include_in_schema=False)
-    async def message_source(session_id: str, message_id: str) -> JSONResponse:
-        if not re.fullmatch(r"[0-9a-f-]{36}", session_id):
-            return _json({"error": "invalid session id"}, 400)
-        data = await run_in_threadpool(get_message_source, session_id, message_id, backend.projects_dir)
-        if data is None:
-            return _json({"error": "session not found"}, 404)
-        return _json(data)
-
-    @app.get("/api/req-resp/sessions", include_in_schema=False)
-    async def req_resp_sessions() -> JSONResponse:
-        data = await run_in_threadpool(get_req_resp_sessions, backend.logs_dir)
-        return _json(data)
-
-    @app.get("/api/req-resp/records", include_in_schema=False)
-    async def req_resp_records(request: Request) -> JSONResponse:
-        session_id = request.query_params.get("session")
-        date = request.query_params.get("date")
-        if not session_id or not date:
-            return _json({"error": "session and date are required"}, 400)
-        data = await run_in_threadpool(
-            get_req_resp_records,
-            backend.logs_dir,
-            session_id,
-            date,
-        )
-        return _json({"records": data})
-
-    @app.get("/api/export", include_in_schema=False)
-    async def export_sessions(request: Request) -> Response:
-        def build_export() -> tuple[int, dict[str, Any] | bytes, str]:
-            from ccwhat.exporter import build_tar_gz_bytes, default_filename
-
-            session_ids = [s.strip() for s in (request.query_params.get("sessions") or "").split(",") if s.strip()]
-            if not session_ids:
-                return 400, {"error": "sessions parameter is required"}, ""
-            invalid = [s for s in session_ids if not re.fullmatch(r"[0-9a-f-]{36}", s)]
-            if invalid:
-                return 400, {"error": f"invalid session id(s): {', '.join(invalid)}"}, ""
-            first_session = session_ids[0] if len(session_ids) == 1 else None
-            filename = request.query_params.get("filename", "").strip() or default_filename(first_session, len(session_ids))
-            filename = Path(filename).name.replace('"', "_").replace("\r", "_").replace("\n", "_")
-            included_keys = {key.strip() for key in (request.query_params.get("include") or "claudeLogs,subagentLogs,reqResp").split(",")}
-            content_options = {
-                "claudeLogs": "claudeLogs" in included_keys,
-                "subagentLogs": "subagentLogs" in included_keys,
-                "reqResp": "reqResp" in included_keys,
-            }
-            req_resp_dates: dict[str, list[str]] = {
-                item["id"]: item["dates"]
-                for item in get_req_resp_sessions(backend.logs_dir)["sessions"]
-            }
-            try:
-                data, _ = build_tar_gz_bytes(
-                    session_ids,
-                    backend.projects_dir,
-                    backend.logs_dir,
-                    req_resp_dates,
-                    get_session,
-                    content_options,
-                )
-            except ValueError as exc:
-                return 404, {"error": str(exc)}, ""
-            return 200, data, filename
-
-        status, payload, filename = await run_in_threadpool(build_export)
-        if isinstance(payload, dict):
-            return _json(payload, status)
-        return _attachment_response(payload, filename, "application/gzip")
-
-    @app.get("/api/task-datasets/{dataset_id:path}/download", include_in_schema=False)
-    async def task_dataset_download(dataset_id: str) -> Response:
-        dataset_id = dataset_id.strip("/")
-        from ccwhat.task_dataset import DatasetRegistryError, build_dataset_tar_gz
-
-        try:
-            data, filename = await run_in_threadpool(
-                lambda: build_dataset_tar_gz(dataset_id=dataset_id, registry_root=backend.dataset_registry_root)
-            )
-        except DatasetRegistryError as exc:
-            return _json({"ok": False, "error": str(exc)}, exc.status)
-        return _attachment_response(data, filename, "application/gzip")
-
-    @app.get("/api/openspec-graph/{change:path}", include_in_schema=False)
-    async def openspec_graph(change: str) -> JSONResponse:
-        status, data = await run_in_threadpool(
-            lambda: _load_openspec_graph_response(change, Path(__file__).parent.parent)
-        )
-        return _json(data, status)
-
-    @app.post("/api/openspec-graph-diagnose", include_in_schema=False)
-    async def openspec_graph_diagnose(request: Request) -> JSONResponse:
-        payload = await _read_json_body(request)
-        if payload is None:
-            return _json({"ok": False, "error": "invalid JSON body"}, 400)
-        status, data = await run_in_threadpool(
-            backend.diagnose_openspec_graph_response,
-            payload,
-            Path(__file__).parent.parent,
-        )
-        return _json(data, status)
-
-    @app.get("/api/analysis-report/{report_id}/export", include_in_schema=False)
-    async def analysis_report_export(report_id: str) -> Response:
-        report = backend.report_store.get(report_id)
-        if not report:
-            return _json({"error": "report not found or expired"}, 404)
-        report_mode = report.get("mode", "report")
-        filename = f"session-report-{report_mode}-{report_id[:8]}.html"
-        return _attachment_response(str(report["html"]).encode("utf-8"), filename, "text/html; charset=utf-8")
-
-    @app.get("/api/analysis-report/{report_id}", include_in_schema=False)
-    async def analysis_report(report_id: str) -> Response:
-        report = backend.report_store.get(report_id)
-        if not report:
-            return _json({"error": "report not found or expired"}, 404)
-        return HTMLResponse(str(report["html"]))
-
-    @app.post("/api/replay/session", include_in_schema=False)
-    async def replay_session(request: Request) -> JSONResponse:
-        payload = await _read_json_body(request)
-        if payload is None:
-            return _json({"ok": False, "error": "invalid JSON body"}, 400)
-        status, data = await run_in_threadpool(backend.create_replay_session_response, payload)
-        return _json(data, status)
-
-    @app.post("/api/replay/send", include_in_schema=False)
-    async def replay_send(request: Request) -> JSONResponse:
-        payload = await _read_json_body(request)
-        if payload is None:
-            return _json({"ok": False, "error": "invalid JSON body"}, 400)
-        status, data = await run_in_threadpool(backend.send_replay_response, payload)
-        return _json(data, status)
-
-    @app.post("/api/session/{session_id}/rename", include_in_schema=False)
-    async def rename_session(session_id: str, request: Request) -> JSONResponse:
-        payload = await _read_json_body(request)
-        if payload is None:
-            return _json({"ok": False, "error": "invalid JSON body", "code": "invalid_title"}, 400)
-        status, data = await run_in_threadpool(backend.rename_session_response, session_id, payload)
-        return _json(data, status)
-
-    @app.post("/api/analyze", include_in_schema=False)
-    async def analyze(request: Request) -> JSONResponse:
-        total_started = time.monotonic()
-        payload = await _read_json_body(request)
-        if payload is None:
-            return _json({"ok": False, "error": "invalid JSON body"}, 400)
-        status, data = await run_in_threadpool(backend.analyze_response, request.url.path, payload, total_started)
-        return _json(data, status)
-
-    @app.post("/api/task-segments", include_in_schema=False)
-    async def task_segments(request: Request) -> JSONResponse:
-        total_started = time.monotonic()
-        payload = await _read_json_body(request)
-        if payload is None:
-            return _json({"ok": False, "error": "invalid JSON body"}, 400)
-        try:
-            status, data = await run_in_threadpool(backend.analyze_response, request.url.path, payload, total_started)
-        except Exception as exc:
-            status, data = 500, {"ok": False, "error": f"task segmentation failed: {exc}"}
-        return _json(data, status)
-
-    @app.post("/api/save-task-dataset", include_in_schema=False)
-    async def save_task_dataset_route(request: Request) -> JSONResponse:
-        payload = await _read_json_body(request)
-        if payload is None:
-            return _json({"ok": False, "error": "invalid JSON body"}, 400)
-        status, data = await run_in_threadpool(backend.save_task_dataset_response, payload)
-        return _json(data, status)
+    for routes in (sessions, reports, replay, tasks):
+        routes.register(app, backend)
 
     @app.options("/{path:path}", include_in_schema=False)
     async def options_catch_all(path: str) -> Response:

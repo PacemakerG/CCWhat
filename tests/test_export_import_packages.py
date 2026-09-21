@@ -133,15 +133,6 @@ class WebExportTests(unittest.TestCase):
         self.assertEqual(manifest["toolName"], "ccwhat")
         self.assertEqual(manifest["sessionCount"], 2)
 
-    def test_export_modal_uses_multi_select_controls(self) -> None:
-        html = (Path(__file__).resolve().parents[1] / "viewer" / "claude-log.html").read_text(encoding="utf-8")
-
-        self.assertIn('id="exportSessionList"', html)
-        self.assertIn('id="exportSelectAllBtn"', html)
-        self.assertIn("selectedExportSessionIds()", html)
-        self.assertIn("sessionIds.join(',')", html)
-        self.assertIn("-sessions.tar.gz", html)
-        self.assertNotIn('id="exportSessionSel"', html)
 
     def test_recording_status_api_returns_no_secrets(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_name:

@@ -141,10 +141,10 @@ def build_dataset_tar_gz(
     data.seek(0)
     tar_bytes = data.getvalue()
 
-    with tempfile.NamedTemporaryFile(suffix=".tar.gz") as tmp:
-        tmp.write(tar_bytes)
-        tmp.flush()
-        tar_result = validate_dataset_path(tmp.name)
+    with tempfile.TemporaryDirectory(prefix="ccwhat-dataset-") as tmp_dir:
+        archive_path = Path(tmp_dir) / "dataset.tar.gz"
+        archive_path.write_bytes(tar_bytes)
+        tar_result = validate_dataset_path(archive_path)
         if not tar_result.ok:
             details = "; ".join(_format_issue(issue) for issue in tar_result.errors[:5])
             raise DatasetRegistryError(f"Dataset tar validator failed: {details}", status=500)

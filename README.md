@@ -250,6 +250,10 @@ Windows 遇到端口被 TCP excluded port range 拒绝时，按错误提示换�
 
 ## 🤝 开发与贡献
 
+Viewer 前端源代码位于 `viewer/frontend`，发布前须重新构建并提交 `viewer/static/workbench`。Python 安装包自带这些静态资源，普通用户不需要安装 Node.js。
+
+- [Viewer 工作台开发](viewer/frontend/README.md)
+
 - [架构总览](docs/architecture/ARCHITECTURE.md)
 - [多 Agent Log Adapter](docs/architecture/ADAPTERS.md)
 - [Analyzer 报告生成协议](docs/architecture/ANALYZER.md)

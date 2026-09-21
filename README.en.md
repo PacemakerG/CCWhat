@@ -252,6 +252,10 @@ See [docs/WINDOWS.md](docs/WINDOWS.md) for detailed Windows installation, CA cer
 
 ## 🤝 Development and contributions
 
+Viewer source lives in `viewer/frontend`. Rebuild and commit `viewer/static/workbench` before release. Python packages include these static assets; installed users do not need Node.js.
+
+- [Viewer workbench development](viewer/frontend/README.md)
+
 - [Architecture overview](docs/architecture/ARCHITECTURE.md)
 - [Multi-agent Log Adapters](docs/architecture/ADAPTERS.md)
 - [Analyzer report protocol](docs/architecture/ANALYZER.md)

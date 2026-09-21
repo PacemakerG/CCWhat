@@ -30,6 +30,11 @@ def normalize_agent_name(name: str) -> str:
     return _AGENT_ALIASES.get(lowered, lowered)
 
 
+def agent_aliases(name: str) -> list[str]:
+    normalized = normalize_agent_name(name)
+    return [alias for alias, canonical in _AGENT_ALIASES.items() if canonical == normalized] or [normalized]
+
+
 def is_implemented(agent: str) -> bool:
     return agent in _IMPLEMENTED_AGENTS
 

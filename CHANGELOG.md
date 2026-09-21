@@ -1,8 +1,24 @@
 # 更新日志 / Changelog
 
-这里记录 AgentLens / agentlens 的重要版本变化。版本号以 `pyproject.toml` 和 `agentlens.__version__` 为准，发布标签使用 `v<version>`。
+这里记录 CCWhat 的重要版本变化。版本号以 `pyproject.toml` 和 `ccwhat.__version__` 为准，发布标签使用 `v<version>`。
 
 ## Unreleased
+
+### Viewer 工作台重构
+
+- 将会话、任务、概览、时间线、请求响应、Diff 和诊断统一到 React / TypeScript 工作台；提供可调整分栏、窄屏详情抽屉、深浅主题与中英文。
+- Hash 路由保留 Session、事件、日期、搜索和 OpenSpec 定位；原 `/`、`/index.html`、`/claude-log.html`、`/req-resp.html` 与 `/session-gantt.html` 入口继续可用。
+- 读取请求支持取消和过期响应隔离，修复快速切换会话时旧响应覆盖新会话；报告改用 `/api/analyze` 返回的报告和导出地址，请求回放继承当前 Session。
+- Diff 使用保留空白与行顺序的行差异算法，并在 Worker 中计算；切换对象后丢弃旧结果。回放、报告和保存操作避免重复提交，不自动重试。
+- 轨迹、搜索和请求列表采用虚拟滚动；事件与任务边界建立索引，JSON 按展开显示，长内容支持折叠、完整查看与复制。
+- 统一 Markdown、代码高亮、Mermaid、证据检查器和弹窗行为；禁用 Markdown 原始 HTML、限制链接协议，运行时资源随前端分发，无需 CDN。
+- 任务编辑保留按 Session 隔离的内存语义，支持边界调整、拆分、合并、撤销、Dataset 保存与下载，并区分内存确认和实际保存。
+- 服务路由按会话/搜索、报告、回放、任务/Dataset 拆分，保留线程池、原服务入口与兼容包装；合并 Agent 别名来源，不改变 CLI、录制协议或 Dataset 格式。
+- 前端统一到 `viewer/frontend`，移除已替代的内联 HTML、独立诊断构建与全局挂载桥接；构建资源纳入 Python 安装包，普通用户无需 Node.js。
+- 使用纯函数与组件行为测试替换旧 HTML 字符串/DOM 提取测试，并增加旧入口、任务事件顺序和搜索定位的 API 回归覆盖。
+- 修复 Windows 下 Dataset 下载校验尝试重开仍占用的临时文件的问题。
+
+### 录制与回放
 
 - CC Messages 回放从同一份本机配置读取 Base URL 和密钥，重建目标地址，保留接口路径及查询参数，修复更换服务地址后仍向旧地址回放的问题；显式历史 origin Header 映射保持原地址。澄清 `ANTHROPIC_AUTH_TOKEN` 也可以承载 API Key，无须额外申请登录令牌。
 - 回放支持从本机 `~/.claude/settings.json` 的 `env` 读取 API Key、认证令牌和自定义 Header，并按配置的网关 origin 使用；支持 `CLAUDE_CONFIG_DIR`，显式 Header 和进程环境变量优先，避免跨来源混用地址与凭据。
