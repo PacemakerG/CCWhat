@@ -124,6 +124,11 @@ function makeDOM(sessionData, taskSegmentData) {
         if (u.includes('/api/session/')) {
           return Promise.resolve({ ok: true, json: () => Promise.resolve(session) });
         }
+        if (u.includes('/api/viewer/status')) {
+          return Promise.resolve({ ok: true, json: () => Promise.resolve({
+            taskSegmentationAnalyzer: { agent: 'codex', commandStatus: 'available' },
+          }) });
+        }
         if (u.includes('/api/task-segments')) {
           window.__taskSegmentRequests.push(opts ? JSON.parse(opts.body || '{}') : {});
           return Promise.resolve({ ok: true, json: () => Promise.resolve(taskSegments) });
@@ -485,33 +490,44 @@ async function test_show_nav_hint() {
 }
 
 // ---------------------------------------------------------------------------
-// Test 7: clicking Tasks waits for manual segmentation
+// Test 7: Tasks offers both segmentation methods before running
 // ---------------------------------------------------------------------------
 
-async function test_tasks_page_waits_for_manual_segmentation() {
+async function test_tasks_page_offers_both_segmentation_methods() {
   const dom = makeDOM();
   await loadTestSession(dom);
 
   const win = dom.window;
   const doc = dom.window.document;
 
-  win.navigateToPage('tasks');
+  win.onTaskSegmentsBtnClick();
   await flushAsync();
 
   assert.strictEqual(win.__taskSegmentRequests.length, 0, 'Tasks page should not auto-request segmentation');
   assert.strictEqual(doc.querySelector('.page.active').dataset.page, 'tasks');
   assert.ok(doc.getElementById('taskSegContent').textContent.includes('尚未生成任务切分结果'));
 
-  const taskButton = Array.from(doc.querySelectorAll('#taskSegContent button'))
-    .find(btn => btn.textContent.includes('自动切分'));
-  assert.ok(taskButton, 'automatic task segmentation button should be visible');
-  taskButton.click();
+  const modelButton = doc.querySelector('#taskSegContent [data-i18n="segment_with_model"]');
+  const rulesButton = doc.querySelector('#taskSegContent [data-i18n="segment_with_rules"]');
+  assert.ok(modelButton && rulesButton, 'both methods are available before the first run');
+  const setup = doc.querySelector('#taskSegContent .task-seg-model-setup details');
+  setup.open = true;
+  setup.dispatchEvent(new win.Event('toggle'));
+  await flushAsync();
+  assert.match(setup.textContent, /Codex.*命令已找到/);
+  assert.match(setup.textContent, /codex login/);
+  assert.strictEqual(setup.querySelectorAll('input').length, 0, 'setup does not collect keys');
+  assert.strictEqual(win.__taskSegmentRequests.length, 0, 'opening model setup does not segment');
+  rulesButton.click();
   await flushAsync();
 
-  assert.strictEqual(win.__taskSegmentRequests.length, 1, 'Manual click should request segmentation once');
-  assert.deepStrictEqual(win.__taskSegmentRequests[0], { sessionId: 'test-session-001' });
+  assert.strictEqual(win.__taskSegmentRequests.length, 1, 'clicking rules requests segmentation once');
+  assert.deepStrictEqual(win.__taskSegmentRequests[0], { sessionId: 'test-session-001', method: 'rules' });
   assert.ok(doc.getElementById('taskSegContent').textContent.includes('Fix the login bug'));
-  console.log('  ✓ Tasks page waits for manual segmentation');
+  doc.querySelector('#taskSegContent [data-i18n="segment_with_model"]').click();
+  await flushAsync();
+  assert.deepStrictEqual(win.__taskSegmentRequests[1], { sessionId: 'test-session-001', method: 'llm' });
+  console.log('  ✓ Tasks page offers both methods and shows model setup before execution');
 }
 
 async function test_manual_task_segmentation_from_tasks_page() {
@@ -577,23 +593,35 @@ async function test_auto_segmentation_failure_preserves_manual_overlay() {
   const overlayBefore = win.activeTaskTraceOverlayBySession['test-session-001'];
   assert.strictEqual(overlayBefore.tasks.length, 1, 'manual overlay should exist before auto segmentation');
 
-  win.fetch = (url) => {
+  const requests = [];
+  const fetch = win.fetch;
+  win.fetch = (url, options) => {
     const u = String(url);
     if (u.includes('/api/task-segments')) {
+      requests.push(JSON.parse(options.body));
       return Promise.resolve({
         ok: false,
-        json: () => Promise.resolve({ ok: false, error: 'backend exploded' }),
+        json: () => Promise.resolve({ ok: false, code: 'analyzer_auth_required' }),
       });
     }
-    return Promise.reject(new Error(`unexpected fetch: ${u}`));
+    return fetch(url, options);
   };
 
-  await win.runTaskSegmentationForCurrentSession();
+  await win.runTaskSegmentationForCurrentSession({ method: 'llm' });
   await flushAsync();
 
   const overlayAfter = win.activeTaskTraceOverlayBySession['test-session-001'];
   assert.strictEqual(overlayAfter.tasks.length, 1, 'failed auto segmentation should keep manual overlay');
   assert.strictEqual(overlayAfter.tasks[0].taskId, overlayBefore.tasks[0].taskId);
+  assert.match(win.document.querySelector('#taskSegContent [role="alert"]').textContent, /模型认证失败/);
+  const rulesButton = win.document.querySelector('#taskSegContent [data-i18n="segment_with_rules"]');
+  assert.ok(rulesButton, 'model failure offers local rules');
+  rulesButton.click();
+  await flushAsync();
+  assert.deepStrictEqual(requests, [
+    { sessionId: 'test-session-001', method: 'llm' },
+    { sessionId: 'test-session-001', method: 'rules' },
+  ]);
 
   console.log('  ✓ failed automatic segmentation preserves manual overlay');
 }
@@ -2019,7 +2047,7 @@ const tests = [
   test_focusEntryInNav_child_entry,
   test_make_nav_btn_disabled_for_unknown_event,
   test_show_nav_hint,
-  test_tasks_page_waits_for_manual_segmentation,
+  test_tasks_page_offers_both_segmentation_methods,
   test_manual_task_segmentation_from_tasks_page,
   test_auto_segmentation_failure_preserves_manual_overlay,
   test_session_tasks_session_roundtrip_keeps_logs_visible,

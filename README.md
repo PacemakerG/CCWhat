@@ -70,7 +70,7 @@ AgentLens 只做一件事：
 
 ### 拆分和校正任务
 
-使用本地规则自动切分长 Session，也可以手动创建 Task，或调整、拆分、合并和删除已有 Task 边界，使执行轨迹更适合复盘。
+在「任务」页选择「规则切分」「大模型切分」或「手动切分」。规则切分在本地运行。大模型切分通过现有 Analyzer 处理会话节选，使用它的登录或供应商 API Key。展开「模型配置」可查看当前 Analyzer、命令状态及登录方式。需要切换 Analyzer 时，可用 `ccwhat web --agent claude --analyzer-agent codex` 等方式启动 Viewer。模型切分失败时会保留上次结果，也可以再次使用规则切分。
 
 ### 生成报告和 Dataset
 

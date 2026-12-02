@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -116,6 +117,23 @@ def _resolve_analyzer_agent(
     return "claude"
 
 
+def analyzer_command_status(
+    cmd: list[str] | tuple[str, ...] | None = None,
+    agent: str | None = None,
+    *,
+    default_agent: str | None = None,
+) -> dict[str, str]:
+    """Check command availability without launching the analyzer or inspecting credentials."""
+    normalized_agent = _resolve_analyzer_agent(agent, default_agent=default_agent)
+    try:
+        spec, resolved_cmd = _analyze_spec(cmd, agent=normalized_agent)
+    except (AnalysisError, ValueError):
+        return {"agent": "", "commandStatus": "invalid"}
+    binary = resolved_cmd[0]
+    available = Path(binary).is_file() and _os.access(binary, _os.X_OK)
+    return {"agent": spec.name if spec else "custom", "commandStatus": "available" if available else "missing"}
+
+
 def _resolve_analyzer_timeout(timeout: int | None = None, spec: Any = None) -> int:
     """Resolve timeout from explicit param, env var, spec default, or global default.
 
@@ -215,14 +233,32 @@ def run_mc_analysis(
     cmd: list[str] | tuple[str, ...] | None = None,
     agent: str | None = None,
     default_agent: str | None = None,
+    *,
+    text_only: bool = False,
 ) -> tuple[str, int]:
     normalized_agent = _resolve_analyzer_agent(agent, default_agent=default_agent)
     spec, resolved_cmd = _analyze_spec(cmd, agent=normalized_agent)
     effective_timeout = _resolve_analyzer_timeout(timeout, spec=spec)
+    runner = runner or subprocess.run
+    if text_only:
+        runner = partial(runner, encoding="utf-8")
+        if spec and spec.name == "claude":
+            resolved_cmd = resolved_cmd[:-1] + [
+                "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+                "--settings", '{"disableAllHooks":true}',
+            ] + resolved_cmd[-1:]
+        elif spec and spec.name == "codex":
+            resolved_cmd = resolved_cmd[:-1] + [
+                "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "plugins",
+                "-c", 'web_search="disabled"', "-c", 'approval_policy="never"',
+            ] + resolved_cmd[-1:]
+        elif spec and spec.name == "opencode":
+            resolved_cmd += ["--pure"]
+            runner = partial(runner, env={**_os.environ, "OPENCODE_PERMISSION": '{"*":"deny"}'})
     return _run_one_try(
         prompt,
         resolved_cmd,
         effective_timeout,
         spec,
-        runner or subprocess.run,
+        runner,
     )

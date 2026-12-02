@@ -159,7 +159,8 @@ def normalize_main_entries(
                 event_type="user_message",
                 text=_extract_text(content),
                 timestamp=timestamp,
-                raw_ref=raw_ref,
+                raw_ref={**raw_ref, "is_meta": True} if entry.get("isMeta") is True else raw_ref,
+                metadata={"user_text": _extract_text(non_tr_blocks)} if tool_result_blocks else {},
             )
             events.append(ev)
 

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import sys
 import threading
 import unittest
 from http.server import HTTPServer
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +87,7 @@ class TestTaskSegmentsSuccess(unittest.TestCase):
         self.assertEqual(data["sessionId"], "aabb1122aabb1122aabb1122")
         self.assertIn("tasks", data)
         self.assertIn("summary", data)
+        self.assertEqual(data["summary"]["segmentationMethod"], "llm")
         self.assertIsInstance(data["tasks"], list)
 
     def test_tasks_have_required_fields(self):
@@ -173,11 +174,89 @@ class TestTaskSegmentsBackendError(unittest.TestCase):
         _start(self.server)
         with patch("ccwhat.task_segments.segmenter._Segmenter.run", side_effect=UnicodeDecodeError("gbk", b"\xae", 0, 1, "bad")):
             status, data = _post(self.port, "/api/task-segments",
-                                 {"sessionId": "aabb1122aabb1122aabb1122"})
+                                 {"sessionId": "aabb1122aabb1122aabb1122", "method": "rules"})
 
         self.assertEqual(status, 500)
         self.assertFalse(data["ok"])
         self.assertIn("task segmentation failed", data["error"])
+
+
+class TestTaskSegmentsModel(unittest.TestCase):
+    def setUp(self):
+        session = {**SESSION_FIXTURE, "main": [
+            *SESSION_FIXTURE["main"],
+            {"type": "user", "content": "导出功能支持 CSV 吗？", "_fileLine": 3},
+        ]}
+        self.server, self.port = _make_test_server(session)
+        self.addCleanup(self.server.server_close)
+        self.request = {"sessionId": SESSION_FIXTURE["sessionId"]}
+        _start(self.server)
+
+    def test_default_model_boundary_reaches_api(self):
+        output = '{"boundaries":[{"eventId":"main:3","decision":"split","reason":"独立的导出问题"}]}'
+        with patch("ccwhat.analyzer.run_mc_analysis", return_value=(output, 10)) as analyze:
+            status, data = _post(self.port, "/api/task-segments", self.request)
+
+        self.assertEqual(status, 200)
+        self.assertEqual(data["summary"]["segmentationMethod"], "llm")
+        self.assertEqual([task["startEventId"] for task in data["tasks"]], ["main:1", "main:3"])
+        self.assertEqual(data["debugBoundaries"][0]["reasons"], ["模型：独立的导出问题"])
+        self.assertEqual(analyze.call_args.kwargs["default_agent"], "claude")
+        self.assertTrue(analyze.call_args.kwargs["text_only"])
+
+    def test_explicit_rules_skip_model(self):
+        with patch("ccwhat.analyzer.run_mc_analysis") as analyze:
+            status, data = _post(self.port, "/api/task-segments", {**self.request, "method": "rules"})
+
+        self.assertEqual(status, 200)
+        self.assertEqual(data["summary"]["segmentationMethod"], "rules")
+        analyze.assert_not_called()
+
+    def test_analyzer_failure_returns_error_without_rules_result(self):
+        from ccwhat.analyzer import AnalysisError
+
+        with patch("ccwhat.analyzer.run_mc_analysis", side_effect=AnalysisError("timeout", "analyzer_timeout")):
+            status, data = _post(self.port, "/api/task-segments", self.request)
+
+        self.assertEqual(status, 503)
+        self.assertEqual(data["code"], "analyzer_timeout")
+        self.assertNotIn("tasks", data)
+
+    def test_auth_error_does_not_return_raw_provider_output(self):
+        from ccwhat.analyzer import AnalysisError
+
+        detail = 'HTTP 401 Unauthorized: token-example-value'
+        with patch("ccwhat.analyzer.run_mc_analysis", side_effect=AnalysisError(detail, "analyzer_failed")):
+            status, data = _post(self.port, "/api/task-segments", {**self.request, "method": "llm"})
+
+        self.assertEqual(status, 503)
+        self.assertEqual(data["code"], "analyzer_auth_required")
+        self.assertNotIn("token-example-value", json.dumps(data))
+
+
+class TestTaskSegmentationAnalyzerStatus(unittest.TestCase):
+    def test_status_checks_command_without_launching_or_returning_credentials(self):
+        from fastapi.testclient import TestClient
+        from viewer.server import create_app
+
+        with TestClient(create_app(Path("."), Path("."), analyzer_cmd=[sys.executable, "token-example-value"])) as client:
+            with patch("ccwhat.analyzer.subprocess.run") as run:
+                response = client.get("/api/viewer/status")
+            run.assert_not_called()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["taskSegmentationAnalyzer"], {"agent": "custom", "commandStatus": "available"})
+        self.assertNotIn("token-example-value", response.text)
+
+    def test_status_reports_missing_analyzer_command(self):
+        from fastapi.testclient import TestClient
+        from viewer.server import create_app
+
+        with TestClient(create_app(Path("."), Path("."), analyzer_cmd=["ccwhat-no-such-analyzer"])) as client:
+            response = client.get("/api/viewer/status")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["taskSegmentationAnalyzer"], {"agent": "custom", "commandStatus": "missing"})
 
 
 class TestTaskSegmentsWrongPath(unittest.TestCase):

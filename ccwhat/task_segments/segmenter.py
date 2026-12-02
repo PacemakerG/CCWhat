@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .evidence import detect_final_claim, extract_evidence
@@ -637,12 +638,12 @@ def _attach_evidence(
 # 6.5  Public entry point
 # ---------------------------------------------------------------------------
 
-def segment_session(session: dict) -> TaskSegmentationResult:
-    """Segment a session dict into TaskSegments using pure rules.
-
-    The session dict may come from ClaudeAdapter (with 'main'/'subagents' lists)
-    or contain 'sessionId', 'projectDir', etc.
-    """
+def segment_session(
+    session: dict,
+    *,
+    infer_boundaries: Callable[[str], str] | None = None,
+) -> TaskSegmentationResult:
+    """Segment normalized events, using the local rules when no model is supplied."""
     from .events import normalize_session_events
 
     session_id = str(session.get("sessionId") or "unknown")
@@ -656,4 +657,38 @@ def segment_session(session: dict) -> TaskSegmentationResult:
             summary={"sessionId": session_id, "taskCount": 0, "ambiguous": False},
         )
 
-    return _Segmenter(rules).run(events, session_id)
+    if infer_boundaries is None:
+        return _Segmenter(rules).run(events, session_id)
+
+    from .semantic import find_boundaries
+
+    user_messages, decisions = find_boundaries(events, infer_boundaries)
+    starts = [0, *(index for index, decision in decisions.items() if decision.should_split)]
+    first_message = next(iter(user_messages.values()), "")
+    tasks = []
+    for number, (start, stop) in enumerate(zip(starts, starts[1:] + [len(events)]), 1):
+        ambiguous = any(i in decisions and not decisions[i].should_split for i in range(start, stop))
+        intent = classify_intent(user_messages.get(start, first_message), rules)
+        tasks.append(TaskSegment(
+            task_id=f"task-{number:03d}",
+            title=f"任务 {number}",
+            task_type=intent.task_type,
+            status="unevaluated",
+            start_event_id=events[start].event_id,
+            end_event_id=events[stop - 1].event_id,
+            boundary_reasons=decisions[start].reasons if start in decisions else [],
+            is_ambiguous=ambiguous,
+            is_open=False,
+        ))
+
+    _attach_evidence(tasks, events, rules)
+    for task in tasks:
+        task.file_weights = task.evidence.file_weights.copy()
+    ambiguous = any(task.is_ambiguous for task in tasks)
+    return TaskSegmentationResult(
+        session_id=session_id,
+        tasks=tasks,
+        summary={"sessionId": session_id, "taskCount": len(tasks), "ambiguous": ambiguous},
+        is_ambiguous=ambiguous,
+        debug_boundaries=list(decisions.values()),
+    )

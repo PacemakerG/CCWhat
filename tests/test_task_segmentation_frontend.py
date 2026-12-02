@@ -22,9 +22,10 @@ class TestTaskSegmentationButton(unittest.TestCase):
         snippet = _HTML[max(0, idx - 200):idx + 200]
         self.assertIn('disabled', snippet)
 
-    def test_request_body_only_contains_session_id(self):
-        # POST body must be JSON.stringify({ sessionId }) — no extra keys
-        self.assertIn("JSON.stringify({ sessionId })", _HTML)
+    def test_request_body_contains_explicit_method(self):
+        start = _HTML.index("async function requestTaskSegments")
+        end = _HTML.index("function showCachedTaskSegments", start)
+        self.assertIn("JSON.stringify({ sessionId, method })", _HTML[start:end])
 
     def test_post_endpoint_is_api_task_segments(self):
         self.assertIn("/api/task-segments", _HTML)
@@ -272,9 +273,9 @@ class TestTaskSegmentationCache(unittest.TestCase):
         fn_end = _HTML.index("function renderReqRespPage", fn_start)
         snippet = _HTML[fn_start:fn_end]
         self.assertIn("sessionId !== currentLoadedSessionId", snippet)
-        self.assertIn("当前 Session 尚未生成任务切分结果", snippet)
-        self.assertIn('onclick="onTaskSegmentsBtnClick()"', snippet)
-        self.assertIn('onclick="startManualTaskSegmentationFromTasks()"', snippet)
+        self.assertIn("segment_empty", snippet)
+        self.assertIn("taskSegmentationActions(", snippet)
+        self.assertNotIn("runTaskSegmentationForCurrentSession(", snippet)
         self.assertNotIn("正在切分当前 Session 的任务", snippet)
 
     def test_manual_segmentation_functions_exist(self):
@@ -291,7 +292,7 @@ class TestTaskSegmentationCache(unittest.TestCase):
         fn_start = _HTML.index("async function runTaskSegmentationForCurrentSession")
         fn_end = _HTML.index("// 3.1-3.4", fn_start)
         snippet = _HTML[fn_start:fn_end]
-        self.assertIn("{ navigate = true } = {}", snippet)
+        self.assertIn("navigate = true", snippet)
         self.assertIn("if (navigate && workbenchState.activeView !== 'tasks')", snippet)
 
     def test_reset_calls_update_button(self):
@@ -876,7 +877,8 @@ class TestTurnFirstSessionNavigation(unittest.TestCase):
     # Turn task association rebuild called after segmentation
     def test_task_segments_triggers_turn_association(self):
         fn_start = _HTML.index("async function runTaskSegmentationForCurrentSession")
-        snippet = _HTML[fn_start:fn_start + 1000]
+        fn_end = _HTML.index("// 3.1-3.4", fn_start)
+        snippet = _HTML[fn_start:fn_end]
         self.assertIn("rebuildTurnTaskAssociation(data)", snippet)
 
     # navigateToTurn switches to sessions page

@@ -1,4 +1,4 @@
-"""Rule-based task segmentation for AI coding agent sessions."""
+"""Task segmentation for AI coding agent sessions."""
 
 from ccwhat.task_segments.segmenter import segment_session
 from ccwhat.task_segments.models import (

@@ -70,7 +70,7 @@ Compare adjacent Turns to find added, removed, or changed context fields. Histor
 
 ### Segment and refine Tasks
 
-Split long Sessions automatically with local rules, create Tasks manually, or adjust, split, merge, and remove Task boundaries to produce a trace that is easier to review.
+On the Tasks page, choose AI, rule-based, or manual segmentation. Rule-based segmentation runs locally. AI segmentation sends conversation excerpts to the configured analyzer and uses its existing sign-in or provider API key. Open **Model setup** to see the current analyzer, command availability, and sign-in instructions. Use `ccwhat web --agent claude --analyzer-agent codex` to choose a different analyzer. If AI segmentation fails, the previous result is kept and rules remain available.
 
 ### Generate reports and Datasets
 

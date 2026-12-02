@@ -1039,7 +1039,10 @@ body {
   .task-seg-meta { font-size: 11px; color: var(--text-secondary); display: flex; gap: 8px; flex-wrap: wrap; }
   .task-seg-meta span { background: var(--bg-surface); border: 1px solid var(--border);
     border-radius: 10px; padding: 1px 7px; }
-  .task-seg-actions { display: flex; gap: 6px; margin-left: auto; }
+  .task-seg-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .task-seg-actions-centered { justify-content: center; }
+  .task-seg-model-setup { flex: 1 0 100%; margin-top: 8px; color: var(--text-secondary); font-size: 12px; line-height: 1.5; }
+  .task-seg-model-setup summary { cursor: pointer; }
   .task-seg-cards { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
   .task-card {
     border: 1px solid var(--border); border-radius: var(--radius-md);
@@ -2126,10 +2129,7 @@ pre, code, .code-block, .diff-schema-pre { font-family: var(--font-mono); }
         <div class="page-pad" id="tasksPage">
           <div class="page-title" data-i18n="task_segmentation">Task Segmentation</div>
           <div id="taskSegContent">
-            <div class="task-seg-empty">选择 session 后点击"任务切分"生成任务列表<br>
-              <button class="btn" style="margin-top:8px" onclick="onTaskSegmentsBtnClick()" data-i18n="auto_segment">自动切分</button>
-              <button class="btn" style="margin-top:8px" onclick="startManualTaskSegmentationFromTasks()" data-i18n="manual_segment">手动切分</button>
-            </div>
+            <div class="task-seg-empty" data-i18n="select_project_and_session_for_tasks">请先在顶部选择项目和会话，再进行任务切分</div>
           </div>
         </div>
       </div>
@@ -2496,7 +2496,18 @@ const CCWHAT_COPY = {
     evidence: '证据', req_resp: '请求/响应', diff: '对比', analysis: '分析',
     diagnostics: '图诊断', export: '导出', settings: '设置',
     task_segmentation: '任务切分', session_overview: '会话概览',
-    auto_segment: '自动切分', manual_segment: '手动切分', rename: '重命名',
+    segment_with_model: '大模型切分', segment_with_rules: '规则切分', manual_segment: '手动切分', rename: '重命名',
+    segment_empty: '当前 Session 尚未生成任务切分结果', segment_in_progress: '正在切分任务…',
+    segment_failed: '切分失败', segment_previous: '查看上次结果',
+    segment_analyzer_setup: '模型配置', segment_analyzer_description: '大模型切分会将会话节选交给当前 Analyzer 的模型服务。规则切分在本地运行。',
+    segment_analyzer_credentials: '已登录的 Analyzer 可复用登录。需要 API Key 时，在该 Analyzer 中配置。',
+    segment_analyzer_loading: '正在检查 Analyzer 命令…', segment_analyzer_available: '命令已找到。认证和模型可用性在切分时验证。',
+    segment_analyzer_missing: '找不到 Analyzer 命令。请安装对应 CLI 或检查 Viewer 的 PATH。',
+    segment_analyzer_invalid: 'Analyzer 配置无效。请检查 --analyzer-agent 或 CCWHAT_ANALYZE_CMD。',
+    segment_analyzer_unknown: '暂时无法获取 Analyzer 状态。', segment_analyzer_custom: '自定义 Analyzer',
+    segment_analyzer_login: '终端登录命令', segment_analyzer_timeout: '模型请求超时，可以重试或使用规则切分。',
+    segment_analyzer_auth_required: '模型认证失败，请在 Analyzer 中重新登录或检查 API Key。',
+    segment_analyzer_failed: '模型请求失败。请检查 Analyzer 的登录、模型和网络设置。',
     save: '保存', cancel: '取消', default_view: '默认视图', debug_view: '调试视图',
     expand_all: '全部展开', collapse_all: '全部折叠', edit_task_trace: '编辑任务轨迹',
     create_task: '手动创建任务', save_edits: '保存编辑', undo_edits: '撤销编辑',
@@ -2538,7 +2549,18 @@ const CCWHAT_COPY = {
     evidence: 'Evidence', req_resp: 'Req / Resp', diff: 'Diff', analysis: 'Analysis',
     diagnostics: 'Graph Diagnostics', export: 'Export', settings: 'Settings',
     task_segmentation: 'Task Segmentation', session_overview: 'Session Overview',
-    auto_segment: 'Auto segment', manual_segment: 'Manual segment', rename: 'Rename',
+    segment_with_model: 'Segment with AI', segment_with_rules: 'Segment with rules', manual_segment: 'Manual segment', rename: 'Rename',
+    segment_empty: 'This session has no task segmentation results yet', segment_in_progress: 'Segmenting tasks…',
+    segment_failed: 'Segmentation failed', segment_previous: 'View previous result',
+    segment_analyzer_setup: 'Model setup', segment_analyzer_description: 'AI segmentation sends conversation excerpts to the configured analyzer’s model service. Rule-based segmentation runs locally.',
+    segment_analyzer_credentials: 'The analyzer can reuse an existing sign-in. If your provider requires an API key, configure it in the analyzer.',
+    segment_analyzer_loading: 'Checking the analyzer command…', segment_analyzer_available: 'Command found. Sign-in and model availability are checked during segmentation.',
+    segment_analyzer_missing: 'Analyzer command not found. Install the CLI or check the viewer’s PATH.',
+    segment_analyzer_invalid: 'Invalid analyzer configuration. Check --analyzer-agent or CCWHAT_ANALYZE_CMD.',
+    segment_analyzer_unknown: 'Analyzer status is unavailable.', segment_analyzer_custom: 'Custom analyzer',
+    segment_analyzer_login: 'Terminal sign-in command', segment_analyzer_timeout: 'The model request timed out. Retry or use rules.',
+    segment_analyzer_auth_required: 'Model authentication failed. Sign in again or check the API key in the analyzer.',
+    segment_analyzer_failed: 'The model request failed. Check the analyzer’s sign-in, model, and network settings.',
     save: 'Save', cancel: 'Cancel', default_view: 'Default view', debug_view: 'Debug view',
     expand_all: 'Expand all', collapse_all: 'Collapse all', edit_task_trace: 'Edit Task Trace',
     create_task: 'Create Task', save_edits: 'Save edits', undo_edits: 'Undo edits',
@@ -5881,14 +5903,11 @@ function renderTasksPage() {
   if (!el) return;
   const sessionId = document.getElementById('sessionSel').value;
   if (!sessionId || sessionId !== currentLoadedSessionId) {
-    el.innerHTML = `<div class="placeholder">${esc(t('select_project_and_session_for_tasks'))}<br>
-      <button class="btn" style="margin-top:8px" disabled>自动切分</button>
-      <button class="btn" style="margin-top:8px" disabled>手动切分</button>
-      ${datasetSaveButton(sessionId, 'margin-top:8px')}</div>`;
+    el.innerHTML = `<div class="placeholder" data-i18n="select_project_and_session_for_tasks">${esc(t('select_project_and_session_for_tasks'))}</div>`;
     return;
   }
   if (taskSegmentsInFlight) {
-    el.innerHTML = `<div class="analysis-status"><span class="spinner"></span> 正在切分任务…</div>`;
+    el.innerHTML = `<div class="analysis-status"><span class="spinner"></span> <span data-i18n="segment_in_progress">${esc(t('segment_in_progress'))}</span></div>`;
     return;
   }
   const cached = activeTaskTraceData(sessionId) || taskSegmentReports[sessionId];
@@ -5907,9 +5926,8 @@ function renderTasksPage() {
       renderTaskSegments(cached, sessionId);
     }
   } else {
-    el.innerHTML = `<div class="placeholder">当前 Session 尚未生成任务切分结果<br>
-      <button class="btn" style="margin-top:8px" onclick="onTaskSegmentsBtnClick()">自动切分</button>
-      <button class="btn" style="margin-top:8px" onclick="startManualTaskSegmentationFromTasks()">手动切分</button>
+    el.innerHTML = `<div class="task-seg-empty"><div data-i18n="segment_empty">${esc(t('segment_empty'))}</div>
+      ${taskSegmentationActions('task-seg-actions-centered')}${taskSegmentationSetup()}
       ${datasetSaveButton(sessionId, 'margin-top:8px')}</div>`;
   }
 }
@@ -8155,9 +8173,54 @@ function updateTaskSegmentsButton() {
 
 function onTaskSegmentsBtnClick() {
   const sessionId = document.getElementById('sessionSel').value;
-  if (!sessionId || taskSegmentsInFlight) return;
-  if (taskSegmentReports[sessionId]) { showCachedTaskSegments(); return; }
-  runTaskSegmentationForCurrentSession();
+  if (!sessionId || sessionId !== currentLoadedSessionId || taskSegmentsInFlight) return;
+  showCachedTaskSegments();
+}
+
+function taskSegmentationActions(className = '') {
+  return `<div class="task-seg-actions ${className}">
+    <button class="btn" data-i18n="segment_with_model" onclick="runTaskSegmentationForCurrentSession({ method: 'llm' })">${esc(t('segment_with_model'))}</button>
+    <button class="btn" data-i18n="segment_with_rules" onclick="runTaskSegmentationForCurrentSession({ method: 'rules' })">${esc(t('segment_with_rules'))}</button>
+    <button class="btn" data-i18n="manual_segment" onclick="startManualTaskSegmentationFromTasks()">${esc(t('manual_segment'))}</button>
+  </div>`;
+}
+
+function taskSegmentationSetup(open = false) {
+  return `<div class="task-seg-model-setup">
+    <div data-i18n="segment_analyzer_description">${esc(t('segment_analyzer_description'))}</div>
+    <details ontoggle="loadTaskSegmentationAnalyzerStatus(this)" ${open ? 'open' : ''}>
+      <summary data-i18n="segment_analyzer_setup">${esc(t('segment_analyzer_setup'))}</summary>
+      <div data-i18n="segment_analyzer_credentials">${esc(t('segment_analyzer_credentials'))}</div>
+      <div class="task-seg-analyzer-status" aria-live="polite"></div>
+    </details>
+  </div>`;
+}
+
+async function loadTaskSegmentationAnalyzerStatus(details) {
+  if (!details.open) return;
+  const status = details.querySelector('.task-seg-analyzer-status');
+  status.textContent = t('segment_analyzer_loading');
+  try {
+    const response = await fetch(`${apiBase()}/api/viewer/status`);
+    const data = await response.json();
+    const analyzer = data.taskSegmentationAnalyzer;
+    if (!response.ok || !analyzer) throw new Error('Analyzer status unavailable');
+    const provider = {
+      codex: ['Codex', 'codex login'], claude: ['Claude Code', 'claude auth login'],
+      opencode: ['OpenCode', 'opencode auth login'], custom: [t('segment_analyzer_custom')],
+    }[analyzer.agent];
+    const message = {
+      available: 'segment_analyzer_available', missing: 'segment_analyzer_missing', invalid: 'segment_analyzer_invalid',
+    }[analyzer.commandStatus] || 'segment_analyzer_unknown';
+    status.textContent = `${provider ? provider[0] + ' · ' : ''}${t(message)}`;
+    if (provider?.[1] && analyzer.commandStatus === 'available') {
+      const command = document.createElement('code');
+      command.textContent = provider[1];
+      status.append(document.createElement('br'), t('segment_analyzer_login') + ' ', command);
+    }
+  } catch {
+    status.textContent = t('segment_analyzer_unknown');
+  }
 }
 
 // Confirm Task Trace for the current session
@@ -8211,15 +8274,21 @@ function unconfirmTaskTraceForSession(sessionId) {
   }
 }
 
-// 2.1-2.2: API request — body contains only {sessionId}
-async function requestTaskSegments(sessionId) {
+async function requestTaskSegments(sessionId, method) {
   const resp = await fetch(`${apiBase()}/api/task-segments`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ sessionId }),
+    body: JSON.stringify({ sessionId, method }),
   });
   const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+  if (!resp.ok || !data.ok) {
+    const message = {
+      analyzer_not_found: 'segment_analyzer_missing', analyzer_not_supported: 'segment_analyzer_invalid',
+      analyzer_timeout: 'segment_analyzer_timeout', analyzer_auth_required: 'segment_analyzer_auth_required',
+      analyzer_failed: 'segment_analyzer_failed',
+    }[data.code];
+    throw new Error(message ? t(message) : (data.error || `HTTP ${resp.status}`));
+  }
   return data;
 }
 
@@ -8229,14 +8298,14 @@ function showCachedTaskSegments() {
   if (!sessionId) return;
   navigateToPage('tasks');
   const cached = activeTaskTraceData(sessionId) || taskSegmentReports[sessionId];
-  if (cached) { renderTaskSegments(cached, sessionId); } else { runTaskSegmentationForCurrentSession(); }
+  if (cached) renderTaskSegments(cached, sessionId);
   updateTaskSegmentsButton();
 }
 
 // 2.3-2.4: run with loading/success/error, preserve cache on failure
-async function runTaskSegmentationForCurrentSession({ navigate = true } = {}) {
+async function runTaskSegmentationForCurrentSession({ navigate = true, method } = {}) {
   const sessionId = document.getElementById('sessionSel').value;
-  if (!sessionId || taskSegmentsInFlight) return;
+  if (!sessionId || sessionId !== currentLoadedSessionId || taskSegmentsInFlight || !['llm', 'rules'].includes(method)) return;
 
   if (hasDirtyTaskTraceOverlay(sessionId) && !confirm('当前 Task Trace 有未保存编辑。重新切分会替换当前 overlay，是否继续？')) {
     return;
@@ -8247,9 +8316,9 @@ async function runTaskSegmentationForCurrentSession({ navigate = true } = {}) {
   updateTaskSegmentsButton();
   if (navigate && workbenchState.activeView !== 'tasks') navigateToPage('tasks');
   const panel = document.getElementById('taskSegContent');
-  if (panel) panel.innerHTML = `<div class="analysis-status"><span class="spinner"></span> 正在切分任务…</div>`;
+  if (panel) panel.innerHTML = `<div class="analysis-status"><span class="spinner"></span> <span data-i18n="segment_in_progress">${esc(t('segment_in_progress'))}</span></div>`;
   try {
-    const data = await requestTaskSegments(sessionId);
+    const data = await requestTaskSegments(sessionId, method);
     unconfirmTaskTraceForSession(sessionId);
     taskSegmentReports[sessionId] = data;
     rebuildTurnTaskAssociation(data);
@@ -8265,8 +8334,9 @@ async function runTaskSegmentationForCurrentSession({ navigate = true } = {}) {
   } catch (e) {
     const currentSession = document.getElementById('sessionSel').value;
     if (currentSession !== sessionId) return;
-    const restoreBtn = previous ? `<div style="margin-top:8px"><button class="btn" onclick="showCachedTaskSegments()">查看上次结果</button></div>` : '';
-    if (panel) panel.innerHTML = `<div class="task-seg-error">切分失败：${esc(e.message)}${restoreBtn}<div style="margin-top:8px"><button class="btn" onclick="runTaskSegmentationForCurrentSession()">重试</button></div></div>`;
+    const restoreBtn = previous ? `<button class="btn" style="margin-top:8px" data-i18n="segment_previous" onclick="showCachedTaskSegments()">${esc(t('segment_previous'))}</button>` : '';
+    if (panel) panel.innerHTML = `<div class="task-seg-error" role="alert">${esc(t('segment_failed'))} · ${esc(e.message)}</div>
+      ${restoreBtn}${taskSegmentationActions()}${taskSegmentationSetup(method === 'llm')}`;
   } finally {
     taskSegmentsInFlight = false;
     updateTaskSegmentsButton();
@@ -8285,7 +8355,7 @@ function renderTaskSegments(data, sessionId) {
   const tasks = data.tasks || [];
   const summary = data.summary || {};
   const elapsedMs = data.elapsedMs || 0;
-  const isAmbiguous = data.isAmbiguous || false;
+  const isAmbiguous = data.isAmbiguous || summary.ambiguous || false;
   const selId = selectedTaskSegmentId || selectedEditableTaskId || (tasks.length ? tasks[0].taskId : null);
 
   // Check confirmation status
@@ -8294,14 +8364,15 @@ function renderTaskSegments(data, sessionId) {
 
   const ambiguousBadge = isAmbiguous
     ? `<span class="task-badge task-badge-ambiguous">⚠ ambiguous</span>` : '';
+  const methodLabel = { llm: 'segment_with_model', rules: 'segment_with_rules' }[summary.segmentationMethod];
+  const methodTxt = methodLabel ? `<span data-i18n="${methodLabel}">${esc(t(methodLabel))}</span>` : '';
   const flipsTxt = summary.topicFlips > 0 ? `<span>topic flips: ${summary.topicFlips}</span>` : '';
   const elapsedTxt = elapsedMs ? `<span>${(elapsedMs/1000).toFixed(1)}s</span>` : '';
 
   if (tasks.length === 0) {
     panel.innerHTML = `<div class="task-seg-header">
       <div class="task-seg-title">任务切分 — 0 个任务</div>
-      <div class="task-seg-actions"><button class="btn" onclick="runTaskSegmentationForCurrentSession()">重新切分</button></div>
-    </div><div class="task-seg-empty">未识别到任务片段<br><span style="font-size:11px">可能是 session 过短，或规则阈值需调整</span></div>`;
+    </div><div class="task-seg-empty">未识别到任务片段${taskSegmentationActions('task-seg-actions-centered')}${taskSegmentationSetup()}</div>`;
     return;
   }
 
@@ -8318,8 +8389,9 @@ function renderTaskSegments(data, sessionId) {
   // Left pane: header + task cards
   let leftHtml = `<div class="task-seg-header" style="padding:8px 10px;margin:0;border-bottom:1px solid var(--border)">
     <div class="task-seg-title" style="font-size:13px">${tasks.length} 个任务 ${isAmbiguous ? '⚠' : ''} ${confirmStatusBadge}</div>
-    <div class="task-seg-meta" style="display:flex;gap:4px;flex-wrap:wrap">${ambiguousBadge}${flipsTxt}${elapsedTxt}</div>
-	    <div style="margin-top:4px">${confirmBtn}<button class="btn" onclick="runTaskSegmentationForCurrentSession()">自动切分</button><button class="btn" style="margin-left:4px" onclick="startManualTaskSegmentationFromTasks()">手动切分</button><button class="btn" style="margin-left:4px" onclick="exportTaskTraceOverlay()" ${overlay?.tasks?.length ? '' : 'disabled'}>导出 Overlay</button>${datasetSaveButton(sessionId, 'margin-left:4px')}</div>
+    <div class="task-seg-meta" style="display:flex;gap:4px;flex-wrap:wrap">${methodTxt}${ambiguousBadge}${flipsTxt}${elapsedTxt}</div>
+    ${taskSegmentationActions()}${taskSegmentationSetup()}
+    <div style="margin-top:4px">${confirmBtn}<button class="btn" onclick="exportTaskTraceOverlay()" ${overlay?.tasks?.length ? '' : 'disabled'}>导出 Overlay</button>${datasetSaveButton(sessionId, 'margin-left:4px')}</div>
   </div>`;
   leftHtml += '<div class="task-seg-cards" id="taskSegCards">';
   for (const [taskIdx, t] of tasks.entries()) {
@@ -8591,10 +8663,11 @@ function renderTabRaw(task, debugBoundaries) {
     for (const b of dbs) {
       const cls = b.shouldSplit ? 'split' : 'nosplit';
       const reasons = (b.reasons || []).map(r => `<div class="boundary-reason-row ${cls}">${esc(r)}</div>`).join('');
+      const fromModel = b.reasons?.some(r => r.startsWith('模型：'));
       html += `<div class="debug-boundary-row"><div class="debug-boundary-hdr">
         <span class="debug-ev-id">${esc(b.eventId)}</span>
-        <span class="debug-score ${cls}">score: ${(b.score||0).toFixed(2)}</span>
-        <span class="task-badge ${b.shouldSplit ? 'task-badge-final-claim' : 'task-badge-unevaluated'}">${b.shouldSplit ? '切分' : '不切'}</span>
+        ${fromModel ? '' : `<span class="debug-score ${cls}">score: ${(b.score||0).toFixed(2)}</span>`}
+        <span class="task-badge ${b.shouldSplit ? 'task-badge-final-claim' : 'task-badge-unevaluated'}">${b.shouldSplit ? '切分' : (fromModel ? '待复核' : '不切')}</span>
       </div>${reasons}</div>`;
     }
     html += '</div></details>';

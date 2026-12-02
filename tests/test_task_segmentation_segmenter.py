@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import unittest
 
 from ccwhat.task_segments.segmenter import segment_session
@@ -49,6 +50,71 @@ def _session(entries: list[dict], session_id: str = "test-session") -> dict:
         "main": entries,
         "subagents": [],
     }
+
+
+class TestModelSegmentation(unittest.TestCase):
+    def test_model_boundaries_keep_original_event_evidence(self):
+        entries = [
+            _user("修复登录", 1),
+            _user("internal bootstrap", 2) | {"isMeta": True},
+            _tool_use("Edit", {"file_path": "auth.py"}, line=3),
+            _user([
+                {"type": "tool_result", "tool_use_id": "tid1", "content": "mixed tool result"},
+                {"type": "text", "text": "这个问题还有吗？"},
+            ], 4),
+            _user("注册接口支持 SSO 吗？", 5),
+            _tool_use("Read", {"file_path": "auth.py"}, line=6),
+            _tool_result(content="large test transcript", line=7),
+        ]
+
+        def infer(prompt):
+            context = json.loads(prompt.split("\n\n", 1)[1])
+            self.assertEqual(context["candidateStartIds"], ["main:4", "main:5"])
+            self.assertNotIn("internal bootstrap", prompt)
+            self.assertNotIn("mixed tool result", prompt)
+            self.assertNotIn("large test transcript", prompt)
+            return '''```json
+            {"boundaries":[
+              {"eventId":"main:4","decision":"uncertain","reason":"缺少错误细节"},
+              {"eventId":"main:5","decision":"split","reason":"转向注册接口"}
+            ]}
+            ```'''
+
+        result = segment_session(_session(entries), infer_boundaries=infer)
+        first, second = result.tasks
+        self.assertEqual((first.start_event_id, first.end_event_id), ("main:1", "main:4"))
+        self.assertEqual((second.start_event_id, second.end_event_id), ("main:5", "main:7"))
+        self.assertEqual(first.evidence.files_changed, ["auth.py"])
+        self.assertEqual(second.evidence.files_read, ["auth.py"])
+        self.assertTrue(first.is_ambiguous)
+        self.assertFalse(second.is_ambiguous)
+        self.assertTrue(result.is_ambiguous)
+
+    def test_long_session_carries_task_start_across_batches(self):
+        entries = [_user(f"goal {i}", i) for i in range(1, 16)]
+        contexts = []
+
+        def infer(prompt):
+            context = json.loads(prompt.split("\n\n", 1)[1])
+            contexts.append(context)
+            return json.dumps({"boundaries": [{
+                "eventId": context["candidateStartIds"][0], "decision": "split", "reason": "new goal",
+            }]})
+
+        result = segment_session(_session(entries), infer_boundaries=infer)
+        self.assertEqual([task.start_event_id for task in result.tasks], ["main:1", "main:2", "main:14"])
+        self.assertEqual(contexts[1]["currentTaskStart"]["eventId"], "main:2")
+        self.assertEqual(contexts[1]["turns"][0]["eventId"], "main:11")
+        self.assertEqual([event_id for batch in contexts for event_id in batch["candidateStartIds"]],
+                         [f"main:{i}" for i in range(2, 16)])
+
+    def test_rejects_ineligible_and_duplicate_anchors(self):
+        entries = [_user("first task", 1), _assistant("okay", 2), _user("second task", 3)]
+        for ids in [["main:1"], ["main:2"], ["main:3", "main:3"], ["unknown"]]:
+            with self.subTest(ids=ids), self.assertRaises(ValueError):
+                segment_session(_session(entries), infer_boundaries=lambda _: json.dumps({
+                    "boundaries": [{"eventId": event_id, "decision": "split", "reason": "goal"} for event_id in ids],
+                }))
 
 
 # ---------------------------------------------------------------------------

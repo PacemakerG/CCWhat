@@ -2,7 +2,7 @@
 Define how session events are normalized, segmented into tasks, and surfaced in the viewer.
 ## Requirements
 ### Requirement: 归一化 session 事件流
-系统 SHALL 将当前 session 的 main 日志和 subagent 日志转换为统一的 normalized events，供规则切分算法消费。
+系统 SHALL 将当前 session 的 main 日志和 subagent 日志转换为统一的 normalized events，供任务切分消费。
 
 #### Scenario: 归一化 main session 事件
 - **WHEN** 系统对包含 user、assistant、tool_use 和 tool_result 的 session 执行任务切分
@@ -14,8 +14,33 @@ Define how session events are normalized, segmented into tasks, and surfaced in 
 - **THEN** 系统 SHALL 将 subagent 事件纳入 normalized events
 - **AND** 每个 subagent 事件 SHALL 保留 `source`、`agentId` 和可用的 metadata 摘要
 
+### Requirement: 选择任务切分方式
+Viewer SHALL 允许用户在执行前明确选择大模型切分或本地规则切分。模型切分 SHALL 使用已配置的 Analyzer，依据用户目标变化判断任务边界。
+
+#### Scenario: 从 Tasks 页选择切分方式
+- **WHEN** 用户进入有已加载会话的 Tasks 页
+- **THEN** 页面 SHALL 同时提供大模型切分和规则切分，进入页面时 SHALL NOT 自动调用模型
+- **AND** 模型配置说明 SHALL 显示 Analyzer 命令状态及认证方式，凭据由 Analyzer 管理
+- **AND** 规则切分 SHALL 无需模型凭据
+
+#### Scenario: 用户转向独立目标
+- **WHEN** 主会话用户消息提出可独立验收的新目标
+- **THEN** 模型 SHALL 可以在该消息的事件 ID 处切分，并输出理由
+- **AND** 返工、验证和同一目标的追问 SHALL 归入当前任务
+
+#### Scenario: 长会话模型切分
+- **WHEN** 主会话用户消息超出单批候选数
+- **THEN** 系统 SHALL 分批请求模型，每批携带相邻上下文及最近任务起点
+- **AND** 每个候选 SHALL 只在所属批次接受决定
+
+#### Scenario: 校验模型返回的边界
+- **WHEN** 模型完成边界判断
+- **THEN** 后端 SHALL 校验候选事件 ID、决定和理由，并从 normalized events 计算连续片段及证据
+- **AND** 标记为不确定的候选 SHALL 留在当前片段，并供人工复核
+- **AND** 无效输出 SHALL 返回错误，用户可显式选择规则切分
+
 ### Requirement: 规则化用户意图分类
-系统 SHALL 使用配置化关键词、短语和正则规则对 user message 进行意图分类，不使用 LLM 判断 Task 边界。
+系统 SHALL 使用配置化关键词、短语和正则规则对 user message 进行意图分类。使用规则切分时，系统 SHALL 在本地计算 Task 边界。
 
 #### Scenario: 识别新任务倾向
 - **WHEN** user message 命中“帮我”“新增”“实现”“修复”“review”“fix”“add”“implement”等新任务 marker
@@ -61,7 +86,7 @@ Define how session events are normalized, segmented into tasks, and surfaced in 
 - **AND** final claim SHALL 只关闭当前 Task，不得单独创建新 Task
 
 ### Requirement: 关联 Todo 与后续 evidence
-系统 SHALL 将 Todo 分为用户目标 Todo、assistant 计划 Todo 和工具 Todo，并仅将有证据支撑的目标 Todo 升级为 Task。
+规则切分 SHALL 将 Todo 分为用户目标 Todo、assistant 计划 Todo 和工具 Todo，并仅将有证据支撑的目标 Todo 升级为 Task。
 
 #### Scenario: 用户目标 Todo 生成候选任务
 - **WHEN** user message 包含多个目标型 Todo item
@@ -79,7 +104,7 @@ Define how session events are normalized, segmented into tasks, and surfaced in 
 - **AND** BM25 分数 SHALL 乘以 evidence 权重后用于 CandidateTask 升级判断
 
 ### Requirement: 使用加权 overlap 判断文件主题变化
-系统 SHALL 使用 file-level 和 module-level 加权 Jaccard overlap 判断候选边界前后的文件主题是否明显变化。
+规则切分 SHALL 使用 file-level 和 module-level 加权 Jaccard overlap 判断候选边界前后的文件主题是否明显变化。
 
 #### Scenario: 计算文件权重
 - **WHEN** 系统抽取文件 evidence
@@ -99,7 +124,7 @@ Define how session events are normalized, segmented into tasks, and surfaced in 
 - **THEN** 系统 SHALL NOT 仅凭文件集合变化开新 Task
 
 ### Requirement: 使用边界评分构建 Task Segments
-系统 SHALL 使用 boundary score、抑制规则和状态机将事件流构建为 Task Segments。
+规则切分 SHALL 使用 boundary score、抑制规则和状态机将事件流构建为 Task Segments。
 
 #### Scenario: 分数达标时开新 Task
 - **WHEN** 候选边界的最终 boundary score 达到开新 Task 阈值
@@ -138,6 +163,7 @@ Define how session events are normalized, segmented into tasks, and surfaced in 
 #### Scenario: API 限制为当前 session
 - **WHEN** 调用方请求 `/api/task-segments`
 - **THEN** 请求体 SHALL 只需要 `sessionId`
+- **AND** 可选 `method` SHALL 支持 `llm`（默认）和 `rules`，成功响应 SHALL 在 `summary.segmentationMethod` 标明所用方法
 - **AND** 第一版 SHALL NOT 支持 turns、筛选结果、跨 session 或多 session 分析参数
 
 #### Scenario: session 不存在
@@ -156,7 +182,7 @@ Define how session events are normalized, segmented into tasks, and surfaced in 
 #### Scenario: 记录切分原因
 - **WHEN** 系统创建新的 Task Segment
 - **THEN** Task Segment SHALL 包含 `boundaryReasons`
-- **AND** 每条 reason SHALL 表示信号名称、信号值和分数贡献
+- **AND** 模型切分的 reason SHALL 说明目标变化，规则切分的 reason SHALL 表示信号及分数贡献
 
 #### Scenario: 记录抑制切分原因
 - **WHEN** 候选边界未达到开新 Task 条件

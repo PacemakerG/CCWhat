@@ -1,15 +1,28 @@
-# Task Segmentation — 第一版规则策略说明
+# Session 任务切分与准确率计划
 
-## 概述
+## 当前实现
 
-`agentlens/task_segments/` 模块将 AI Coding Agent 的长 session 日志切分为可复盘、可测试的任务片段（Task Segments），使用**纯规则 pipeline**，不依赖 LLM 判断边界。
+Viewer 的 Tasks 页在执行前提供「大模型切分」和「规则切分」。规则切分在本地运行。大模型切分复用 Analyzer 的终端登录或供应商 API Key。Viewer 的「模型配置」显示当前 Analyzer、命令是否可用及登录命令。命令检查不验证认证，会话切分时才会请求模型。用户可用 `ccwhat web --agent claude --analyzer-agent codex` 切换 Analyzer，日志仍由 `--agent` 选择。
+
+模型收到主会话用户请求、助手回复节选、工具名、文件路径和工具失败标记。长会话分批送给模型，每批带相邻轮和最新任务起点。模型根据用户是否转向可独立验收的目标来决定边界。程序校验事件 ID，从原始事件提取证据。模型标记为不确定的候选留在当前任务，供人工复核。第一阶段只在主会话用户消息处切分，同一条消息中的多个目标留在同一片段。模型出错时保留已有结果，用户可以继续使用规则切分。
+
+## 准确率改进计划
+
+1. **P0 · 建立人工基准。** 从 Claude Code、Codex 和 OpenCode 各抽 15–20 条脱敏会话，覆盖失败后返工、同文件的新目标、没有转折词的需求变化、只读分析、单条消息多目标和长会话。按 Session 分出调优集和留出集。双人标注边界事件 ID、目标和争议原因，复核分歧后固定留出集。
+2. **P1 · 逐类修正误切和漏切。** 在同一批样本上比较规则和模型。在误切最多的类型优先补连续追问、失败重试和同目标实施步骤的正反例。在漏切最多的类型补同文件新目标和独立只读请求的例子。长会话单独检查窗口交界，只有实验显示有效才调整前后文长度。
+3. **P2 · 对不确定边界复核。** 对模型标记不确定、或规则与模型强烈分歧的边界补充前后证据，再做定向二次判断。优先展示人工应检查的消息。对于同一条消息的多个目标，先标注对应的执行证据与稳定事件锚点，再评估是否能自动拆分。
+4. **验收。** 以边界事件 ID 完全匹配的 Precision、Recall 和 F1 为主，辅以 ±1 轮命中率、每 100 个边界的人工修正次数、模型失败率和 P95 耗时。建议首轮在留出集上以模型 Precision 不低于规则且 F1 提升至少 5 个百分点为目标，并检查 Dataset 中任务证据有没有串段。真实会话的准确率以评测结果为准。
+
+## 原规则基线
+
+`ccwhat/task_segments/` 中的本地规则实现用于离线切分和准确率对照。
 
 ---
 
 ## 调用方式
 
 ```python
-from agentlens.task_segments import segment_session
+from ccwhat.task_segments import segment_session
 
 result = segment_session(session_dict)  # session_dict 来自 ClaudeAdapter.load_session()
 for task in result.tasks:
@@ -22,7 +35,7 @@ HTTP API：
 POST /api/task-segments
 Content-Type: application/json
 
-{"sessionId": "<session-id>"}
+{"sessionId": "<session-id>", "method": "rules"}
 ```
 
 ---
@@ -30,7 +43,7 @@ Content-Type: application/json
 ## 模块结构
 
 ```
-agentlens/task_segments/
+ccwhat/task_segments/
   models.py      — 数据类：NormalizedEvent, EvidenceBundle, TaskSegment, ...
   events.py      — 将 raw JSONL 归一化为 NormalizedEvent 列表
   rules.py       — 规则加载器、意图分类、延续否决、Todo 抽取
@@ -40,7 +53,7 @@ agentlens/task_segments/
   segmenter.py   — 核心状态机，整合上述模块
 ```
 
-规则词典路径：`agentlens/assets/task_segment_rules.json`
+规则词典路径：`ccwhat/assets/task_segment_rules.json`
 
 ---
 
@@ -69,7 +82,7 @@ agentlens/task_segments/
 
 ## 调参旋钮
 
-所有旋钮都在 `agentlens/assets/task_segment_rules.json`：
+所有旋钮都在 `ccwhat/assets/task_segment_rules.json`：
 
 | 字段 | 作用 |
 |------|------|

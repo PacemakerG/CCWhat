@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import socket
 import time
 import uuid
@@ -810,6 +811,18 @@ class ViewerBackend:
             return self.adapter.name
         return None
 
+    def _analyzer_command(self) -> list[str] | tuple[str, ...] | None:
+        return shlex.split(self.analyzer_cmd) if isinstance(self.analyzer_cmd, str) else self.analyzer_cmd
+
+    def task_segmentation_analyzer_status(self) -> dict[str, str]:
+        from ccwhat.analyzer import analyzer_command_status
+
+        try:
+            cmd = self._analyzer_command()
+        except ValueError:
+            return {"agent": "custom", "commandStatus": "invalid"}
+        return analyzer_command_status(cmd, self.analyzer_agent, default_agent=self._agent_name())
+
     def diagnose_openspec_graph_response(
         self,
         payload: dict[str, Any],
@@ -846,10 +859,7 @@ class ViewerBackend:
 
         from ccwhat.diagnosis.feedback import analyze_graph_feedback
 
-        analyzer_cmd = self.analyzer_cmd
-        if isinstance(analyzer_cmd, str):
-            import shlex
-            analyzer_cmd = shlex.split(analyzer_cmd)
+        analyzer_cmd = self._analyzer_command()
         analyzer_agent = self.analyzer_agent or self._agent_name() or "claude"
         change_root, action_graph_path, event_graph_path = _openspec_graph_paths(change, repo_root)
         diagnosis = analyze_graph_feedback(
@@ -1224,14 +1234,40 @@ class ViewerBackend:
             return 404, {"ok": False, "error": "session not found"}
 
         if path == "/api/task-segments":
+            from ccwhat.analyzer import AnalysisError, run_mc_analysis
             from ccwhat.task_segments import segment_session
+
+            method = payload.get("method", "llm")
+            if method not in ("llm", "rules"):
+                return 400, {"ok": False, "error": "method must be llm or rules"}
+
+            def infer_boundaries(prompt: str) -> str:
+                output, _ = run_mc_analysis(
+                    prompt,
+                    cmd=self._analyzer_command(),
+                    agent=self.analyzer_agent,
+                    default_agent=self._agent_name() or session.get("agent"),
+                    timeout=self.analyzer_timeout,
+                    text_only=True,
+                )
+                return output
 
             started = time.monotonic()
             try:
-                result = segment_session(session)
+                result = segment_session(session, infer_boundaries=infer_boundaries if method == "llm" else None)
+            except AnalysisError as exc:
+                code = exc.code
+                if code == "analyzer_failed" and re.search(
+                    r"\b(?:not logged in|please log in|authentication failed|unauthorized|invalid api key)\b"
+                    r"|(?:\bHTTP|\bstatus(?: code)?)[\s\"':=]+401\b",
+                    exc.message, re.IGNORECASE,
+                ):
+                    code = "analyzer_auth_required"
+                return 503, {"ok": False, "error": f"Model segmentation failed ({code}).", "code": code}
             except Exception as exc:
                 return 500, {"ok": False, "error": f"task segmentation failed: {exc}"}
             elapsed_ms = int((time.monotonic() - started) * 1000)
+            result.summary["segmentationMethod"] = method
             tasks_json = []
             for idx, task in enumerate(result.tasks, 1):
                 tasks_json.append({
@@ -1489,7 +1525,12 @@ def create_app(
 
     @app.get("/api/viewer/status", include_in_schema=False)
     async def viewer_status() -> JSONResponse:
-        return _json({"ok": True, "agent": backend._agent_name() or "claude", "projectsDir": str(backend.projects_dir)})
+        return _json({
+            "ok": True,
+            "agent": backend._agent_name() or "claude",
+            "projectsDir": str(backend.projects_dir),
+            "taskSegmentationAnalyzer": backend.task_segmentation_analyzer_status(),
+        })
 
     @app.get("/api/recording/status", include_in_schema=False)
     async def recording_status() -> JSONResponse:
