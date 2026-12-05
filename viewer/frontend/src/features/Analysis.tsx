@@ -11,8 +11,8 @@ export function ReportDialog({base,session,t,onClose,report,setReport}:{base:str
     <label>{t('报告模式','Report mode')}<select value={mode} onChange={e=>setMode(e.target.value)} disabled={op.busy}><option value="yuanxi">{t('诊断报告','Diagnostic report')}</option><option value="generic">{t('通用报告','General report')}</option></select></label>
     <label>{t('补充要求','Additional instructions')}<textarea value={prompt} onChange={e=>setPrompt(e.target.value)} disabled={op.busy}/></label>
     <Notice loading={op.busy} error={op.error} t={t}/>
-    {report&&<div className="notice"><p>{report.summary&&typeof report.summary==='string'?report.summary:t('报告已生成','Report generated')}</p>
-      <a className="button" href={apiUrl(base,report.reportUrl)} target="_blank" rel="noopener noreferrer">{t('打开报告','Open report')}</a> <a className="button" href={apiUrl(base,report.exportUrl)} download>{t('导出报告','Export report')}</a></div>}
+    {report&&<div className="notice"><span>{report.summary&&typeof report.summary==='string'?report.summary:t('报告已生成','Report generated')}</span>
+      <div className="toolbar"><a className="button" href={apiUrl(base,report.reportUrl)} target="_blank" rel="noopener noreferrer">{t('打开报告','Open report')}</a><a className="button" href={apiUrl(base,report.exportUrl)} download>{t('导出报告','Export report')}</a></div></div>}
     <footer><button disabled={op.busy} className="primary" onClick={()=>op.run(async()=>setReport(await post(base,'/api/analyze',{sessionId:session,mode,customPrompt:prompt})))}>{t('生成报告','Generate report')}</button></footer>
   </Modal>;
 }
